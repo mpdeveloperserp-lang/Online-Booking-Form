@@ -163,19 +163,12 @@ export function readProperty(input) {
 // Booking details the sales team must give before a link can be created.
 export const SALES_FIELDS = { telecaller: 'telecaller', salesExecutive: 'sales executive', salesHead: 'sales head', source: 'source', campaign: 'campaign' };
 
-// Cost details typed by the sales team when they create a link. The rest is worked out from these three.
-export const COST_FIELDS = [['netCost', 'Total cost (net value) (₹)'], ['gstPercent', 'GST %'], ['corpus', 'Corpus (₹)']];
+// One figure per unit: its total cost, typed or confirmed by the sales team when they create a link.
+export const COST_FIELDS = [['netCost', 'Total cost of the unit (₹)']];
 export function readCosts(input) {
-  const v = {}, errors = {}, src = input && typeof input === 'object' ? input : {};
-  for (const [k] of COST_FIELDS) {
-    const t = String(src[k] ?? '').replace(/[₹,%\s]/g, '');
-    if (!t) errors[k] = { netCost: 'Enter the net value', gstPercent: 'Enter the GST %, or 0 if none', corpus: 'Enter the corpus, or 0 if none' }[k];
-    else if (!/^\d{1,11}(\.\d{1,2})?$/.test(t)) errors[k] = 'Enter a number, like ' + { netCost: '5271520', gstPercent: '5', corpus: '50000' }[k];
-    else v[k] = Number(t);
-  }
-  if (v.netCost === 0) errors.netCost = 'Enter the net value';
-  if (v.gstPercent > 28) errors.gstPercent = 'GST % cannot be above 28';
-  return { value: v, errors };
+  const t = String((input && typeof input === 'object' ? input.netCost : '') ?? '').replace(/[₹,\s]/g, '');
+  const bad = !t || Number(t) === 0 ? 'Enter the total cost of the unit' : /^\d{1,11}(\.\d{1,2})?$/.test(t) ? '' : 'Enter a number, like 5271520';
+  return bad ? { value: {}, errors: { netCost: bad } } : { value: { netCost: Number(t) }, errors: {} };
 }
 
 export const maskPan = (s) => (s ? s.slice(0, 2) + 'XXXXXX' + s.slice(-2) : '');
@@ -184,8 +177,7 @@ export const rupees = (n) => (n === null || n === undefined || n === '' ? '' : '
 export const dmy = (s) => (s ? s.slice(0, 10).split('-').reverse().join('/') : '');
 export const fullAddress = (a) => [a.line, a.city, a.state, a.pincode, a.country].filter(Boolean).join(', ');
 export function costs(u) {
-  const r = (n) => Math.round(n * 100) / 100;
   if (u.netCost === null || u.netCost === undefined) return null;
-  const net = Number(u.netCost), gst = r(net * Number(u.gstPercent || 0) / 100), incl = r(net + gst), corpus = Number(u.corpus || 0);
-  return { net, gstPercent: Number(u.gstPercent || 0), gst, inclusive: incl, corpus, total: r(incl + corpus), salesPrice: Number(u.salesPrice ?? net) };
+  const total = Number(u.netCost);
+  return { net: total, total, salesPrice: total };
 }

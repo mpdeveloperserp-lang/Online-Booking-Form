@@ -61,7 +61,7 @@ function inputs(group, obj, prefix, extraReq = {}) {
 }
 const errAt = (path) => errors[path] && el('p', { class: 'err', id: 'x-' + path.replaceAll('.', '-'), tabIndex: -1 }, errors[path]);
 
-const costRows = (c) => el('dl', { class: 'sum' }, [['Total cost (net value)', rupees(c.net)], [`GST (${c.gstPercent}%)`, rupees(c.gst)], ['Total cost including GST', rupees(c.inclusive)], ['Corpus', rupees(c.corpus)], ['Total cost of the apartment/villa', rupees(c.total)]].map(([k, v]) => el('div', {}, el('dt', {}, k), el('dd', {}, v))));
+const costRows = (c) => el('dl', { class: 'sum' }, el('div', {}, el('dt', {}, 'Total cost of the unit'), el('dd', {}, rupees(c.total))));
 const PAGES = [
   () => {
     const u = S.stock, m = S.meta, docs = S.settings.documents.filter((d) => d.required !== 'none').map((d) => d.label);
@@ -69,7 +69,7 @@ const PAGES = [
     return [el('p', {}, `${S.staff.name} has set aside this unit for you. Check the details, then fill in the form. Your Booking ID is `, el('strong', {}, m.leadId), '.'),
       el('div', { class: 'unitbar' }, el('strong', {}, `${u.project}, ${u.unitNo}`), el('span', {}, [u.subProject, u.configuration].filter(Boolean).join(' · '))),
       facts([['Unit/Flat', u.unitNo], ['Configuration', u.configuration], ['Built-up area', u.builtupArea && `${u.builtupArea} sq.ft`], ['UDS', u.uds && `${u.uds} sq.ft`], ['Floor', u.floor], ['Facing', u.facing], ['Car park', u.carPark]]),
-      u.costs ? el('section', { class: 'stack' }, el('h2', {}, 'Cost'), costRows(u.costs), el('p', { class: 'small muted' }, `Sales price ${rupees(u.costs.salesPrice)}, excluding GST and registration charges. Registration as per Govt norms.`)) : note('', 'Cost details will be shared by your MP Developers contact.'),
+      u.costs ? el('section', { class: 'stack' }, el('h2', {}, 'Cost'), costRows(u.costs), el('p', { class: 'small muted' }, 'Excluding GST and registration charges. Registration as per Govt norms.')) : note('', 'Cost details will be shared by your MP Developers contact.'),
       el('p', { class: 'small muted' }, 'If the unit or price is not what you agreed, do not continue. Contact ', S.staff.name, S.staff.mobile && ` on ${S.staff.mobile}`, '.'),
       note('', 'Keep these ready', el('ul', {}, need.map((n) => el('li', {}, n)))),
       el('p', { class: 'small muted' }, `Your answers are saved as you go. Use the same link to continue any time before ${dt(S.expiresAt)}.`)];
