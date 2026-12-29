@@ -89,3 +89,11 @@ dialog { border: 0; border-radius: 14px; padding: 1.25rem; width: min(94vw, 520p
 }
 @media (max-width: 620px) { h1 { font-size: 1.5rem; } .progress li span { display: none; } .c-foot .btn.primary { flex: 1; } .c-head img { height: 44px; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }
+
+/* Signature box */
+.padbox { position: relative; border: 1.5px solid var(--field); border-radius: var(--r); overflow: hidden; background: #fff; max-width: 640px; } .padbox::after { content: ''; position: absolute; left: 6%; right: 6%; bottom: 22%; border-bottom: 1.5px dashed var(--line); pointer-events: none; }
+.pad { display: block; width: 100%; aspect-ratio: 3 / 1; touch-action: none; cursor: crosshair; user-select: none; -webkit-user-select: none; }
+@media (max-width: 620px) { .padbox { margin-inline: -.5rem; } }
+.docview { max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--r); }
+.signed { display: flex; align-items: center; gap: .45rem; padding: .25rem .55rem; border-radius: 99px; background: var(--green-soft); color: var(--green); font-weight: 700; font-size: .875rem; pointer-events: none; } .signed img { height: 22px; width: auto; }
+.tickmark { width: 9px; height: 16px; border: solid #1d9a50; border-width: 0 3.5px 3.5px 0; transform: rotate(42deg); margin: -4px 4px 0 4px; }

@@ -28,7 +28,7 @@ export const FIELDS = [
   { key: 'payment.date', label: 'Date of payment', type: 'pastdate' },
   { key: 'payment.reference', label: 'Reference number', max: 60, hint: 'UTR, cheque number or transaction ID' },
   { key: 'payment.amount', label: 'Amount paid (₹)', type: 'money', max: 15 },
-  { key: 'remarks', label: 'Remarks', type: 'textarea', max: 1000 },
+  { key: 'remarks', label: 'Remarks or customisation request', type: 'textarea', max: 1000 },
 ];
 export const fieldsOf = (group) => FIELDS.filter((f) => f.key.startsWith(group + '.')).map((f) => ({ ...f, name: f.key.slice(group.length + 1) }));
 
@@ -46,7 +46,8 @@ export const DEFAULT_SETTINGS = {
   maxFileMb: 8,
   linkHours: 72,
   aadhaarInPacket: 'masked', // masked | full
-  signature: 'manual', // off | manual | auto
+  drawnSignature: 'all', // none | first | all: signed on screen with a finger, pen or mouse
+  signature: 'manual', // DocuSign: off | manual | auto
   signingOrder: 'sequential', // sequential | parallel
   draftRetentionDays: 30,
   cancelledRetentionDays: 0, // 0 = keep until an administrator erases
@@ -82,7 +83,7 @@ export function checkValue(f, v, ctx = {}) {
     case 'tel': return /^[6-9]\d{9}$/.test(v) || /^\+(?!91)\d{8,15}$/.test(v) ? '' : 'Enter a 10-digit Indian mobile number, or start with + and the country code';
     case 'email': return /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(v) ? '' : 'Enter an email address like name@example.com';
     case 'pan': return /^[A-Z]{5}\d{4}[A-Z]$/.test(v) ? '' : 'PAN has 5 letters, 4 digits and 1 letter, like ABCDE1234F';
-    case 'aadhaar': return aadhaarOk(v) ? '' : 'Check this Aadhaar number. It should be 12 digits';
+    case 'aadhaar': return !/^\d{12}$/.test(v) ? 'Aadhaar has 12 digits' : aadhaarOk(v) ? '' : 'This is not a valid Aadhaar number. One or more digits may be wrong, so compare it with the card';
     case 'dob': return isDate(v) && v < today() ? '' : 'Enter a valid date of birth';
     case 'pastdate': return isDate(v) && v <= today() ? '' : 'Enter a date that is not in the future';
     case 'pincode': return !/^(india)?$/i.test(ctx.country || '') || /^[1-9]\d{5}$/.test(v) ? '' : 'An Indian PIN code has 6 digits';
@@ -135,6 +136,7 @@ export function validate(data, settings, files = [], ctx = {}) {
   if (rm) errors.remarks = rm;
   const applies = (rule, i) => rule === 'all' || (rule === 'first' && i === 0);
   data.applicants.forEach((a, i) => {
+    if (applies(settings.drawnSignature, i) && !files.some((f) => f.kind === 'signature' && f.applicantKey === a.key)) errors[`signature.${a.key}`] = `${a.name || 'This applicant'} needs to sign`;
     if (applies(settings.photo, i) && !files.some((f) => f.kind === 'photo' && f.applicantKey === a.key)) errors[`files.photo.${a.key}`] = 'Add a photo of this applicant';
     for (const d of settings.documents) if (d.scope === 'applicant' && applies(d.required, i) && !files.some((f) => f.kind === 'document' && f.category === d.key && f.applicantKey === a.key)) errors[`files.${d.key}.${a.key}`] = `Upload ${d.label} for this applicant`;
   });
@@ -144,7 +146,37 @@ export function validate(data, settings, files = [], ctx = {}) {
 
 // The team's own Lead ID doubles as the Booking ID.
 export const cleanLeadId = (v) => String(v ?? '').trim().replace(/\s+/g, '').toUpperCase();
-export const leadIdError = (v) => (!v ? 'Enter the Lead ID. It becomes the Booking ID' : /^[A-Z0-9][A-Z0-9_-]{0,29}$/.test(v) ? '' : 'Use letters, numbers, - and _ only, up to 30 characters');
+export const leadIdError = (v) => (!v ? 'Enter the Booking ID (your Lead ID)' : /^[A-Z0-9][A-Z0-9_-]{0,29}$/.test(v) ? '' : 'Use letters, numbers, - and _ only, up to 30 characters');
+
+// Property details: filled from stock, completed by the sales team when they create a link.
+export const PROPERTY_FIELDS = [['configuration', 'Configuration'], ['builtupArea', 'Built-up area (sq.ft)', 'number'], ['uds', 'UDS (sq.ft)', 'number'], ['floor', 'Floor'], ['facing', 'Facing'], ['carPark', 'Car park']];
+export function readProperty(input) {
+  const v = {}, errors = {}, src = input && typeof input === 'object' ? input : {};
+  for (const [k, label, type] of PROPERTY_FIELDS) {
+    const t = clean('text', src[k]);
+    if (!t) errors[k] = `Enter the ${k === 'uds' ? 'UDS' : label.replace(' (sq.ft)', '').toLowerCase()}, or ${type ? '0' : 'NA'} if it does not apply`;
+    else if (type) { const n = Number(t.replace(/[,\s]/g, '')); if (!Number.isFinite(n) || n < 0 || n > 1e7) errors[k] = 'Enter a number, like 940'; else v[k] = n; }
+    else { const e = checkValue({ max: 60 }, t); if (e) errors[k] = e; else v[k] = t; }
+  }
+  return { value: v, errors };
+}
+// Booking details the sales team must give before a link can be created.
+export const SALES_FIELDS = { telecaller: 'telecaller', salesExecutive: 'sales executive', salesHead: 'sales head', source: 'source', campaign: 'campaign' };
+
+// Cost details typed by the sales team when they create a link. The rest is worked out from these three.
+export const COST_FIELDS = [['netCost', 'Total cost (net value) (₹)'], ['gstPercent', 'GST %'], ['corpus', 'Corpus (₹)']];
+export function readCosts(input) {
+  const v = {}, errors = {}, src = input && typeof input === 'object' ? input : {};
+  for (const [k] of COST_FIELDS) {
+    const t = String(src[k] ?? '').replace(/[₹,%\s]/g, '');
+    if (!t) errors[k] = { netCost: 'Enter the net value', gstPercent: 'Enter the GST %, or 0 if none', corpus: 'Enter the corpus, or 0 if none' }[k];
+    else if (!/^\d{1,11}(\.\d{1,2})?$/.test(t)) errors[k] = 'Enter a number, like ' + { netCost: '5271520', gstPercent: '5', corpus: '50000' }[k];
+    else v[k] = Number(t);
+  }
+  if (v.netCost === 0) errors.netCost = 'Enter the net value';
+  if (v.gstPercent > 28) errors.gstPercent = 'GST % cannot be above 28';
+  return { value: v, errors };
+}
 
 export const maskPan = (s) => (s ? s.slice(0, 2) + 'XXXXXX' + s.slice(-2) : '');
 export const maskAadhaar = (s) => (s ? 'XXXX XXXX ' + s.slice(-4) : '');

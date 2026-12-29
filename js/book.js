@@ -7,6 +7,7 @@ const token = location.hash.slice(1);
 const STEPS = ['Your unit', 'Applicants', 'Address', 'Payment', 'Documents', 'Terms', 'Review'];
 const ORD = ['First applicant', 'Co-applicant', '2nd co-applicant', '3rd co-applicant', '4th co-applicant', '5th co-applicant'];
 let S = null, data, files = [], step = 0, errors = {}, accepted = false, photoOk = false, saveTimer, dirty = false, saving = Promise.resolve();
+const signs = new Map(); // applicant key -> { strokes } or { image }. Kept on this device until the form is submitted
 const previews = new Map(); // photos from this visit only; the server never sends uploads back
 const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => (b % 36).toString(36)).join('');
 
@@ -17,7 +18,7 @@ async function api(method, path, body, headers = {}) {
   if (!r.ok) throw { message: 'Something went wrong. Please try again.' };
   return r;
 }
-const shell = (...kids) => $app.replaceChildren(el('header', { class: 'c-head' }, el('div', {}, el('img', { src: 'assets/logo.png', alt: 'MP Developers, Trust Forever', width: 789, height: 504 }), el('span', { class: 'savestate', id: 'save', role: 'status' }))), el('main', { class: 'c-main stack lg' }, kids));
+const shell = (...kids) => $app.replaceChildren(el('header', { class: 'c-head' }, el('div', {}, el('img', { src: 'assets/logo.png', alt: 'MP Developers, Trust Forever', width: 719, height: 475 }), el('span', { class: 'savestate', id: 'save', role: 'status' }))), el('main', { class: 'c-main stack lg' }, kids));
 const contact = (s) => s && el('p', {}, `Please contact ${s.name}`, s.mobile && [' on ', el('a', { href: `tel:${s.mobile}` }, s.mobile)], ' or at ', el('a', { href: `mailto:${s.email}` }, s.email), '.');
 function stopped(e) {
   if (e.error === 'already_submitted') return boot();
@@ -27,11 +28,13 @@ function stopped(e) {
 }
 
 const isReq = (key) => FIELDS.find((f) => f.key === key)?.locked || S.settings.required.includes(key);
-const stepOf = (p) => (p === 'declaration' ? 5 : p.startsWith('files.') ? 4 : p.startsWith('payment') ? 3 : /^(communication|permanent)/.test(p) ? 2 : p === 'remarks' ? 3 : 1);
-const check = () => { const e = validate(normalise(data), S.settings, files, { signing: S.settings.signing }); if (!accepted) e.declaration = 'Tick the box to accept the terms and declaration'; return e; };
+const stepOf = (p) => (p === 'declaration' ? 5 : p.startsWith('files.') ? 4 : p.startsWith('payment') ? 3 : /^(communication|permanent)/.test(p) ? 2 : p === 'remarks' ? 3 : p.startsWith('signature.') ? 6 : 1);
+const check = () => { const e = validate(normalise(data), S.settings, [...files, ...[...signs.keys()].map((applicantKey) => ({ kind: 'signature', applicantKey }))], { signing: S.settings.signing }); if (!accepted) e.declaration = 'Tick the box to accept the terms and declaration'; return e; };
 
 const setSave = (t) => { const n = document.getElementById('save'); if (n) n.textContent = t; };
-function touch() { dirty = true; setSave(''); clearTimeout(saveTimer); saveTimer = setTimeout(save, 1200); }
+// A signature covers what was on screen when it was made, so any change to the answers removes it.
+function unsign() { if (signs.size) { signs.clear(); toast('You changed the form, so please sign again on the last step'); } }
+function touch() { unsign(); dirty = true; setSave(''); clearTimeout(saveTimer); saveTimer = setTimeout(save, 1200); }
 function save() {
   clearTimeout(saveTimer); if (!dirty) return saving;
   dirty = false;
@@ -79,10 +82,10 @@ const PAGES = [
   () => [el('fieldset', {}, el('legend', {}, 'Communication address'), inputs('communication', data.communication, 'communication')),
     el('fieldset', {}, el('legend', {}, 'Permanent address'), el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: data.sameAddress, onchange: (e) => { data.sameAddress = e.target.checked; for (const k in errors) if (k.startsWith('permanent')) delete errors[k]; touch(); draw(false); } }), 'Same as the communication address'), !data.sameAddress && inputs('permanent', data.permanent, 'permanent'))],
   () => [el('p', { class: 'muted' }, 'Fill this in if you have already paid the booking amount. Never enter card numbers, PINs or OTPs here.'), inputs('payment', data.payment, 'payment'),
-    field({ label: 'Remarks', type: 'textarea', hint: 'Anything you want us to know' }, control({ type: 'textarea', max: 1000 }, data.remarks, (v) => { data.remarks = v; touch(); }), { required: isReq('remarks'), error: errors.remarks, id: 'x-remarks' })],
+    S.meta.customRequest && note('', 'Customisation request noted by our sales team', S.meta.customRequest), field({ label: 'Remarks or customisation request', type: 'textarea', hint: 'Anything else you want us to note' }, control({ type: 'textarea', max: 1000 }, data.remarks, (v) => { data.remarks = v; touch(); }), { required: isReq('remarks'), error: errors.remarks, id: 'x-remarks' })],
   docsPage,
   () => [el('p', { class: 'muted' }, 'Please read these terms in full. They will be printed in your booking form.'), termsView(),
-    el('div', { class: 'note warn' }, el('label', { class: 'check' }, el('input', { type: 'checkbox', id: 'x-declaration', checked: accepted, 'aria-describedby': errors.declaration ? 'dec-e' : undefined, onchange: (e) => { accepted = e.target.checked; delete errors.declaration; document.getElementById('dec-e')?.remove(); } }), el('span', {}, TERMS.acceptance, ' ', el('span', { class: 'req' }, '(required)'))), errors.declaration && el('p', { class: 'err', id: 'dec-e' }, errors.declaration))],
+    el('div', { class: 'note warn' }, el('label', { class: 'check' }, el('input', { type: 'checkbox', id: 'x-declaration', checked: accepted, 'aria-describedby': errors.declaration ? 'dec-e' : undefined, onchange: (e) => { accepted = e.target.checked; unsign(); delete errors.declaration; document.getElementById('dec-e')?.remove(); } }), el('span', {}, TERMS.acceptance, ' ', el('span', { class: 'req' }, '(required)'))), errors.declaration && el('p', { class: 'err', id: 'dec-e' }, errors.declaration))],
   reviewPage,
 ];
 function termsView() {
@@ -103,10 +106,10 @@ function docsPage() {
         if (blob.size > st.maxFileMb * 1048576) throw { message: `This file is larger than ${st.maxFileMb} MB. Choose a smaller one.` };
         const { file: f } = await api('PUT', `/files?kind=${kind}&category=${encodeURIComponent(cat)}&applicant=${key}`, blob, { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name || 'photo.jpg'), ...(kind === 'photo' ? { 'X-Photo-Consent': photoOk ? 'yes' : '' } : {}) });
         if (kind === 'photo') { files = files.filter((x) => !(x.kind === 'photo' && x.applicantKey === key)); if (previews.has(key)) URL.revokeObjectURL(previews.get(key)); previews.set(key, URL.createObjectURL(blob)); }
-        files.push(f); delete errors[path]; draw(false); toast(`${label} uploaded`);
+        files.push(f); unsign(); delete errors[path]; draw(false); toast(`${label} uploaded`);
       } catch (e) { if ([404, 409, 410].includes(e.status)) return stopped(e); msg.className = 'err'; msg.textContent = e.message || 'The upload failed. Please try again.'; }
     };
-    const remove = async (f) => { try { await api('DELETE', `/files/${f.id}`); files = files.filter((x) => x.id !== f.id); if (kind === 'photo') previews.delete(key); draw(false); toast(`${label} removed`); } catch (e) { toast(e.message); } };
+    const remove = async (f) => { try { await api('DELETE', `/files/${f.id}`); unsign(); files = files.filter((x) => x.id !== f.id); if (kind === 'photo') previews.delete(key); draw(false); toast(`${label} removed`); } catch (e) { toast(e.message); } };
     const picker = (text, attrs) => { const inp = el('input', { type: 'file', class: 'vh', tabIndex: -1, 'aria-hidden': 'true', ...attrs, onchange: (e) => { send(e.target.files[0]); e.target.value = ''; } }); return [inp, el('button', { type: 'button', class: 'btn sm', disabled: kind === 'photo' && !photoOk, 'aria-label': `${text}: ${label}${who}`, onclick: () => inp.click() }, text)]; };
     const title = el('div', {}, el('h3', {}, label, ' ', need && el('span', { class: 'req' }, '(required)')));
     if (kind === 'photo') return el('div', { class: 'docrow' }, title, el('div', { class: 'rowx' }, previews.has(key) ? el('img', { class: 'photo', src: previews.get(key), alt: `Photo${who}` }) : el('div', { class: 'photo' }, mine.length ? 'Photo uploaded' : 'No photo yet'),
@@ -162,21 +165,69 @@ function reviewPage() {
   const sec = (title, i, ...k) => el('section', { class: 'panel stack' }, el('div', { class: 'rowx between' }, el('h2', {}, title), i > 0 && edit(i)), k);
   const names = (f) => (f.kind === 'photo' ? 'Photo' : S.settings.documents.find((d) => d.key === f.category)?.label) + (f.applicantKey && n.applicants.length > 1 ? ` (${n.applicants.find((a) => a.key === f.applicantKey)?.name || ''})` : '');
   return [el('p', {}, 'Check everything before you submit. You cannot change it afterwards.'),
-    sec('Unit and cost', 0, facts([['Project', u.project], ['Sub-project', u.subProject], ['Unit/Flat', u.unitNo], ['Configuration', u.configuration], ['Total cost', u.costs && rupees(u.costs.total)], ['Booking ID', m.leadId], ['Source', m.source], ['Campaign', m.campaign], ['Referral customer', m.referral], ['Telecaller', m.telecaller], ['Sales executive', m.salesExecutive], ['Sales head', m.salesHead], ['Sales commits', m.salesCommits], ['CRM commits', m.crmCommits]])),
+    sec('Unit and cost', 0, facts([['Project', u.project], ['Sub-project', u.subProject], ['Unit/Flat', u.unitNo], ['Configuration', u.configuration], ['Total cost', u.costs && rupees(u.costs.total)], ['Booking ID', m.leadId], ['Source', m.source], ['Campaign', m.campaign], ['Referral customer', m.referral], ['Telecaller', m.telecaller], ['Sales executive', m.salesExecutive], ['Sales head', m.salesHead], ['Customisation request', m.customRequest], ['Sales commits', m.salesCommits], ['CRM commits', m.crmCommits]])),
     n.applicants.map((a, i) => sec(ORD[i], 1, facts(fieldsOf('applicant').map((f) => [f.label, f.type === 'dob' ? dmy(a[f.name]) : a[f.name]])))),
     sec('Addresses', 2, facts([['Communication', fullAddress(n.communication)], ['Permanent', fullAddress(n.permanent) || 'Not given']])),
     sec('Payment and remarks', 3, Object.values(n.payment).some(Boolean) || n.remarks ? facts([['Mode', n.payment.mode], ['Date', dmy(n.payment.date)], ['Reference', n.payment.reference], ['Amount', n.payment.amount && rupees(n.payment.amount)], ['Remarks', n.remarks]]) : el('p', { class: 'muted' }, 'No payment details given')),
     sec('Documents', 4, files.length ? el('ul', { class: 'filelist' }, files.map((f) => el('li', {}, el('strong', {}, names(f)), el('span', {}, f.name)))) : el('p', { class: 'muted' }, 'No files uploaded')),
-    sec('Terms and declaration', 5, el('p', {}, accepted ? 'Accepted' : 'Not accepted yet'))];
+    sec('Terms and declaration', 5, el('p', {}, accepted ? 'Accepted' : 'Not accepted yet')), signSection(n)];
+}
+
+function signSection(n) {
+  const rule = S.settings.drawnSignature || 'none';
+  if (rule === 'none') return null;
+  return el('section', { class: 'panel stack lg' }, el('div', { class: 'stack sm' }, el('h2', {}, 'Signature'), el('p', { class: 'muted' }, n.applicants.length > 1 ? 'Each applicant signs in their own box, using a finger, a pen or the mouse. The signatures are printed on the booking form.' : 'Sign in the box using your finger, a pen or the mouse. Your signature is printed on the booking form.')),
+    n.applicants.map((a, i) => (rule === 'all' || i === 0) && signPad(a, i)));
+}
+const INK = '#1c2142', PAD_W = 900, PAD_H = 300;
+function paint(c, strokes) { // strokes are kept in 900 x 300 units, so they survive a phone being turned
+  const g = c.getContext('2d'), k = c.width / PAD_W;
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.strokeStyle = g.fillStyle = INK; g.lineWidth = 6 * k; g.lineCap = g.lineJoin = 'round';
+  for (const s of strokes) {
+    g.beginPath(); g.moveTo(s[0][0] * k, s[0][1] * k);
+    if (s.length === 1) g.lineTo(s[0][0] * k + 0.1, s[0][1] * k);
+    for (let i = 1; i < s.length; i++) { const [x, y] = s[i], [px, py] = s[i - 1]; g.quadraticCurveTo(px * k, py * k, (px + x) / 2 * k, (py + y) / 2 * k); }
+    g.stroke();
+  }
+}
+const lengthOf = (strokes) => strokes.reduce((t, s) => t + s.reduce((n, p, i) => (i ? n + Math.hypot(p[0] - s[i - 1][0], p[1] - s[i - 1][1]) : 0), 0), 0);
+function signPad(a, i) {
+  const path = `signature.${a.key}`, id = 'x-' + path.replaceAll('.', '-'), who = a.name || ORD[i];
+  const c = el('canvas', { class: 'pad', id, width: PAD_W, height: PAD_H, tabIndex: 0, role: 'img' }), msg = el('p', { class: 'small', role: 'status' }), err = el('p', { class: 'err', id: id + '-e' }, errors[path] || '');
+  const strokes = signs.get(a.key)?.strokes || [], badge = el('div', { class: 'signed', 'aria-hidden': 'true' }, el('span', { class: 'tickmark' }), el('span', {}, 'Signed'), el('img', { src: 'assets/logo.png', alt: '', width: 719, height: 475 }));
+  const state = () => {
+    const ok = signs.has(a.key); c.setAttribute('aria-label', `Signature box for ${who}. ${ok ? 'Signed' : 'Not signed yet'}`); c.setAttribute('aria-describedby', id + '-e');
+    msg.textContent = ok ? 'Signed' : strokes.length ? 'Please sign a little larger' : 'Sign above the line'; clear.hidden = !ok && !strokes.length; badge.hidden = !ok; msg.className = ok ? 'vh' : 'small';
+    if (ok) { delete errors[path]; err.textContent = ''; }
+  };
+  const clear = el('button', { type: 'button', class: 'linkbtn danger', 'aria-label': `Clear signature of ${who}`, onclick: () => { strokes.length = 0; signs.delete(a.key); paint(c, []); state(); } }, 'Clear and sign again');
+  const at = (e) => { const r = c.getBoundingClientRect(); return [Math.round((e.clientX - r.left) / r.width * PAD_W), Math.round((e.clientY - r.top) / r.height * PAD_H)]; };
+  let cur = null;
+  c.addEventListener('pointerdown', (e) => { if (cur || e.button > 0) return; e.preventDefault(); if (signs.get(a.key)?.image) signs.delete(a.key); c.setPointerCapture(e.pointerId); cur = { id: e.pointerId, s: [at(e)] }; strokes.push(cur.s); paint(c, strokes); });
+  c.addEventListener('pointermove', (e) => { if (cur?.id !== e.pointerId) return; for (const x of e.getCoalescedEvents?.().length ? e.getCoalescedEvents() : [e]) cur.s.push(at(x)); paint(c, strokes); });
+  const end = (e) => { if (cur?.id !== e.pointerId) return; cur = null; if (lengthOf(strokes) > 250) signs.set(a.key, { strokes }); state(); };
+  c.addEventListener('pointerup', end); c.addEventListener('pointercancel', end);
+  // For anyone who cannot draw here: a picture of a signature on white paper.
+  const pic = el('input', { type: 'file', accept: 'image/*', class: 'vh', tabIndex: -1, 'aria-hidden': 'true', onchange: async (e) => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    try { const b = await createImageBitmap(f, { imageOrientation: 'from-image' }); strokes.length = 0; signs.set(a.key, { image: b }); showPic(c, b); state(); } catch { msg.textContent = 'This picture could not be opened. Choose another one.'; }
+  } });
+  paint(c, strokes); if (signs.get(a.key)?.image) showPic(c, signs.get(a.key).image); state();
+  return el('div', { class: 'stack sm' }, el('h3', {}, who, ' ', el('span', { class: 'req' }, '(required)')), n1(i), el('div', { class: 'padbox' }, c), err, el('div', { class: 'rowx between' }, badge, msg, el('div', { class: 'rowx' }, clear, pic, el('button', { type: 'button', class: 'linkbtn', 'aria-label': `Use a picture of the signature of ${who}`, onclick: () => pic.click() }, 'Use a picture instead'))));
+}
+const n1 = (i) => el('p', { class: 'small muted' }, ORD[i]);
+function showPic(c, b) { const g = c.getContext('2d'), k = Math.min(c.width / b.width, c.height / b.height); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(b, (c.width - b.width * k) / 2, (c.height - b.height * k) / 2, b.width * k, b.height * k); }
+function signatureImages() {
+  return Object.fromEntries([...signs].map(([key, v]) => { const k = v.image && Math.min(1, PAD_W / v.image.width, 600 / v.image.height), c = el('canvas', v.image ? { width: Math.round(v.image.width * k), height: Math.round(v.image.height * k) } : { width: PAD_W, height: PAD_H }); if (v.image) showPic(c, v.image); else paint(c, v.strokes); return [key, c.toDataURL(v.image ? 'image/jpeg' : 'image/png', 0.9)]; }));
 }
 
 function draw(focusTop = true, focusPath) {
   const list = Object.entries(errors).filter(([p]) => step === 6 || stepOf(p) === step);
   shell(el('ol', { class: 'progress', 'aria-label': 'Progress' }, STEPS.map((s, i) => el('li', { class: i < step ? 'done' : '', 'aria-current': i === step ? 'step' : undefined }, el('span', {}, s)))),
-    el('div', { class: 'stack sm' }, el('p', { class: 'muted small' }, `Step ${step + 1} of ${STEPS.length}`), el('h1', { tabIndex: -1 }, step === 0 ? 'Book your home' : step === 6 ? 'Review and submit' : STEPS[step])),
+    el('div', { class: 'stack sm' }, el('p', { class: 'muted small' }, `Step ${step + 1} of ${STEPS.length}`), el('h1', { tabIndex: -1 }, step === 0 ? 'Book your home' : step === 6 ? (S.settings.drawnSignature && S.settings.drawnSignature !== 'none' ? 'Review and sign' : 'Review and submit') : STEPS[step])),
     list.length > 0 && el('div', { class: 'note bad', role: 'alert' }, el('p', {}, list.length === 1 ? 'One thing needs your attention' : `${list.length} things need your attention`), el('ul', {}, list.slice(0, 12).map(([p, t]) => el('li', {}, el('a', { href: '#', onclick: (e) => { e.preventDefault(); if (stepOf(p) !== step) { step = stepOf(p); draw(false); } const n = document.getElementById('x-' + p.replaceAll('.', '-')); n?.focus(); n?.scrollIntoView({ block: 'center' }); } }, t))))),
     ...[PAGES[step]()].flat(9).filter(Boolean),
-    el('footer', { class: 'c-foot' }, el('div', {}, step > 0 ? el('button', { type: 'button', class: 'btn', onclick: () => go(step - 1) }, 'Back') : null, step < 6 ? el('button', { type: 'button', class: 'btn primary', onclick: next }, step === 0 ? 'Start' : 'Save and continue') : el('button', { type: 'button', class: 'btn primary', onclick: busy('Submitting…', submit) }, 'Submit booking form'))));
+    el('footer', { class: 'c-foot' }, el('div', {}, step > 0 ? el('button', { type: 'button', class: 'btn', onclick: () => go(step - 1) }, 'Back') : null, step < 6 ? el('button', { type: 'button', class: 'btn primary', onclick: next }, step === 0 ? 'Start' : 'Save and continue') : el('button', { type: 'button', class: 'btn primary', onclick: busy('Submitting…', submit) }, S.settings.drawnSignature && S.settings.drawnSignature !== 'none' ? 'Sign and submit' : 'Submit booking form'))));
   if (focusPath) document.getElementById('x-' + focusPath.replaceAll('.', '-'))?.focus();
   else if (focusTop) { scrollTo(0, 0); document.querySelector('h1').focus({ preventScroll: true }); }
 }
@@ -191,13 +242,13 @@ async function submit() {
   errors = check();
   if (Object.keys(errors).length) { draw(false); scrollTo(0, 0); document.querySelector('.note.bad a')?.focus(); return; }
   clearTimeout(saveTimer); dirty = false; await saving;
-  try { done(await api('POST', '/submit', { data, declaration: accepted, termsVersion: S.termsVersion })); } catch (e) {
+  try { done(await api('POST', '/submit', { data, declaration: accepted, termsVersion: S.termsVersion, signatures: signatureImages() })); } catch (e) {
     if (e.errors) { errors = e.errors; draw(false); scrollTo(0, 0); } else if ([404, 409, 410].includes(e.status) && e.error !== 'terms_changed') stopped(e);
     else toast(e.message);
   }
 }
 function done(r) {
-  onbeforeunload = null; data = null; previews.clear();
+  onbeforeunload = null; data = null; previews.clear(); signs.clear();
   const c = r.receipt, st = { submitted: ['Received', ''], pending_signature: ['Waiting for signature', 'warn'], signed: ['Signed', 'good'], booked: ['Booking confirmed', 'good'], cancelled: ['Cancelled', 'bad'] }[c.status];
   const out = el('p', { class: 'err', role: 'alert' }), inp = el('input', { autocomplete: 'off', class: c.verifyWith === 'PAN' ? 'upper' : '' });
   shell(el('div', { class: 'stack sm' }, el('h1', { tabIndex: -1 }, c.status === 'cancelled' ? 'This booking was cancelled' : c.status === 'booked' ? 'Your booking is confirmed' : 'We have your booking form'), el('div', {}, tag(...st))),
