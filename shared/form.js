@@ -171,6 +171,14 @@ export function readProperty(input, unit) {
 }
 // Name lists kept by managers on the Masters page. Sales choose one name from each before creating a link.
 export const MASTERS = [['telecaller', 'Telecaller'], ['salesExecutive', 'Sales executive'], ['salesHead', 'Sales head'], ['source', 'Source']];
+// Each source has its own sub sources, also kept in Masters. A source whose name starts with "Existing Customer" asks for that customer's name instead.
+export const isExisting = (source) => /^existing\s*customer/i.test(source || '');
+export function sourceErrors(meta, names) {
+  if (!meta.source) return {};
+  if (isExisting(meta.source)) return meta.existingCustomer?.trim() ? {} : { existingCustomer: 'Enter the existing customer’s name' };
+  const list = names.subSource?.[meta.source] || [];
+  return !list.length || list.includes(meta.subSource) ? {} : { subSource: meta.subSource ? 'This name is not in the list any more. Choose again.' : 'Choose the sub source' };
+}
 
 // The cost of a unit: typed or confirmed by the sales team when they create a link. GST is worked out on the flat cost.
 export const COST_FIELDS = [['netCost', 'Flat cost (₹)', true], ['gstPercent', 'GST (%)', true], ['corpus', 'Corpus (₹)'], ['maintenance', 'Maintenance (₹)']];
