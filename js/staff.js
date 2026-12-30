@@ -1,7 +1,7 @@
 import { CONFIG } from './config.js';
 import { browserLocalPersistence, connectAuthEmulator, indexedDBLocalPersistence, initializeApp, initializeAuth, onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut } from './vendor/firebase-auth.js';
 import { $app, busy, confirmBox, control, dialog, dt, el, facts, field, fileName, note, saveBlob, tag, toast } from './ui.js';
-import { COST_FIELDS, FIELDS, MASTERS, PROPERTY_FIELDS, cleanLeadId, costLines, costs, dmy, fromStock, isExisting, otherOf, readCosts, readProperty, sourceErrors, leadIdError, fieldsOf, fullAddress, rupees } from '../shared/form.js';
+import { COST_FIELDS, FIELDS, LISTS, MASTERS, PARKING, PROPERTY_FIELDS, cleanLeadId, costLines, costs, dmy, fromStock, isExisting, otherOf, parking, readCosts, readProperty, sourceErrors, leadIdError, fieldsOf, fullAddress, rupees } from '../shared/form.js';
 
 let me = null, info = null, main;
 const auth = CONFIG.apiKey ? initializeAuth(initializeApp({ apiKey: CONFIG.apiKey, projectId: CONFIG.projectId, authDomain: `${CONFIG.projectId}.firebaseapp.com` }), { persistence: [indexedDBLocalPersistence, browserLocalPersistence] }) : null;
@@ -82,7 +82,7 @@ async function booking(id) {
   show(el('div', { class: 'stack sm' }, el('a', { href: '#/bookings' }, 'All bookings'), title(b.bookingNo, tag(...BOOK[b.status])), el('p', { class: 'muted' }, `${b.project}, ${b.subProject}, ${b.unitNo}. Submitted ${dt(b.submittedAt)}. Link created by ${b.staff}.`)),
     b.erasedAt && note('', 'The personal data in this booking was erased', dt(b.erasedAt)), b.status === 'cancelled' && b.cancelReason && note('warn', 'Cancelled', b.cancelReason), b.intact === false && note('bad', 'This record does not match its original fingerprint', 'Tell your administrator before using it.'),
     el('div', { class: 'cols' }, el('div', { class: 'stack lg' },
-      d && [el('section', { class: 'stack' }, el('h2', {}, 'Unit and cost'), facts([['Unit type', d.stock.configuration], ['Built-up area', d.stock.builtupArea && `${d.stock.builtupArea} sq.ft`], ['UDS', d.stock.uds && `${d.stock.uds} sq.ft`], ['Floor', d.stock.floor], ['Facing', d.stock.facing], ['Car park', d.stock.carPark], ['Flat cost in stock', d.listNet && d.stock.costs && d.listNet !== d.stock.costs.net ? `${rupees(d.listNet)} (different)` : ''], ...costLines(d.stock.costs).map(([k, v]) => [k, rupees(v)])])),
+      d && [el('section', { class: 'stack' }, el('h2', {}, 'Unit and cost'), facts([['Unit type', d.stock.configuration], ['Built-up area', d.stock.builtupArea && `${d.stock.builtupArea} sq.ft`], ['UDS', d.stock.uds && `${d.stock.uds} sq.ft`], ['Floor', d.stock.floor], ['Facing', d.stock.facing], ['Car park', parking(d.stock)], ['Flat cost in stock', d.listNet && d.stock.costs && d.listNet !== d.stock.costs.net ? `${rupees(d.listNet)} (different)` : ''], ...costLines(d.stock.costs).map(([k, v]) => [k, rupees(v)])])),
         d.data.applicants.map((a, i) => el('section', { class: 'stack' }, el('h2', {}, i ? `Co-applicant${i > 1 ? ' ' + i : ''}` : 'First applicant'), facts(fieldsOf('applicant').map((x) => [x.label, x.type === 'dob' ? dmy(a[x.name]) : a[x.name]])))),
         el('section', { class: 'stack' }, el('h2', {}, 'Addresses and payment'), facts([['Communication address', fullAddress(d.data.communication)], ['Permanent address', fullAddress(d.data.permanent)], ['Payment mode', d.data.payment.mode], ['Payment date', dmy(d.data.payment.date)], ['Reference', d.data.payment.reference], ['Amount', d.data.payment.amount && rupees(d.data.payment.amount)]])),
         (d.data.remarks || fieldsOf('other').some((x) => otherOf(d.meta, d.data, x.name))) && el('section', { class: 'stack' }, el('h2', {}, 'Requests and remarks'), fieldsOf('other').some((x) => d.data.other?.[x.name]) && el('p', { class: 'muted small' }, 'Written by the customer. Check any sales or CRM commits before you confirm the booking.'), facts([...fieldsOf('other').map((x) => [x.label, otherOf(d.meta, d.data, x.name)]), ['Remarks', d.data.remarks]])),
@@ -105,20 +105,20 @@ const META = [['leadId', 'Booking ID (your Lead ID)'], ['customerName', 'Custome
 async function newLink() {
   const [{ projects }, { masters: names }] = await Promise.all([api('GET', '/projects'), api('GET', '/masters')]), v = { meta: { bookingDate: new Date().toLocaleDateString('en-CA') }, costs: {}, property: {}, hours: info.settings.linkHours };
   let unit = null;
-  const open = projects.filter((p) => p.available > 0), noNames = MASTERS.filter(([k]) => !names[k].length).map(([, label]) => label.toLowerCase());
+  const open = projects.filter((p) => p.available > 0), noNames = LISTS.filter(([k]) => !names[k].length).map(([, label]) => label.toLowerCase());
   if (!projects.length) return show(title('New booking link'), el('div', { class: 'empty' }, el('h2', {}, 'No stock yet'), el('p', { class: 'muted' }, isLead() ? 'Import your unit list first.' : 'Ask a manager to import the unit list.'), isLead() && el('a', { class: 'btn primary', href: '#/stock' }, 'Go to stock')));
   const pickers = el('div', { class: 'grid' }), pickMsg = el('div'), side = el('div', { class: 'panel stack' }), err = el('p', { class: 'err', role: 'alert' }), metaBox = el('div', { class: 'grid' }), costBoxes = el('div', { class: 'grid' }), propBoxes = el('div', { class: 'stack' }), sums = el('div', { class: 'stack' });
   const drawSums = () => { const c = readCosts(v.costs), ok = !Object.keys(c.errors).length; sums.replaceChildren(costBox(ok ? costs(c.value) : null), unit?.netCost && c.value.netCost && c.value.netCost !== unit.netCost ? note('warn', `Flat cost in stock is ${rupees(unit.netCost)}`, 'Your managers will see this difference. The customer will not.') : ''); };
-  // Details in the stock report are shown, not typed. Only the car park, and anything the report does not have, is a box.
+  // Details in the stock report are shown, not typed. Only the car park type and nos., and anything the report does not have, is a box.
   const drawProps = (errs = {}) => {
     if (!unit) return propBoxes.replaceChildren(el('p', { class: 'muted' }, 'Choose a unit first.'));
-    const unitOf = (k, x) => (['builtupArea', 'uds'].includes(k) ? `${x} sq.ft` : x), gaps = PROPERTY_FIELDS.filter(([k]) => k !== 'carPark' && !fromStock(unit, k)), box = ([k, label, type]) => field({ label }, control({ type, max: 60 }, v.property[k], (x) => { v.property[k] = x; }), { required: k === 'carPark', error: errs[k], id: `p-${k}` });
-    propBoxes.replaceChildren(facts(PROPERTY_FIELDS.filter(([k]) => fromStock(unit, k)).map(([k, label]) => [label.replace(' (sq.ft)', ''), unitOf(k, unit[k])])), el('div', { class: 'grid' }, box(PROPERTY_FIELDS.find(([k]) => k === 'carPark'))),
+    const unitOf = (k, x) => (['builtupArea', 'uds'].includes(k) ? `${x} sq.ft` : x), gaps = PROPERTY_FIELDS.filter(([k]) => !PARKING.includes(k) && !fromStock(unit, k)), box = ([k, label, type]) => field({ label }, control(k === 'carPark' ? { type: 'select', options: names.carPark, blank: '[Select One]' } : { type, max: 60 }, v.property[k], (x) => { v.property[k] = x; }), { required: PARKING.includes(k), error: errs[k], id: `p-${k}` });
+    propBoxes.replaceChildren(facts(PROPERTY_FIELDS.filter(([k]) => fromStock(unit, k)).map(([k, label]) => [label.replace(' (sq.ft)', ''), unitOf(k, unit[k])])), el('div', { class: 'grid' }, PROPERTY_FIELDS.filter(([k]) => PARKING.includes(k)).map(box)),
       gaps.length ? el('div', { class: 'stack' }, el('p', { class: 'muted small' }, 'Not in the stock report for this unit. Type it if you know it; an empty box stays blank on the booking form.'), el('div', { class: 'grid' }, gaps.map(box))) : '');
   };
   const drawCosts = (errs = {}) => costBoxes.replaceChildren(...COST_FIELDS.map(([k, label, must]) => field({ label, hint: k === 'gstPercent' ? 'The amount is worked out on the flat cost' : k === 'netCost' ? 'From the stock report. Check it is before GST' : 'Leave empty if there is none' }, control({ type: 'number' }, v.costs[k], (x) => { v.costs[k] = x; drawSums(); }), { required: must, error: errs[k], id: `c-${k}` })));
   const pickUnit = (u) => {
-    v.unitId = u?.id; unit = u; v.costs = u?.netCost ? { netCost: String(u.netCost) } : {}; v.property = { carPark: u?.carPark || '' }; drawCosts(); drawSums(); drawProps();
+    v.unitId = u?.id; unit = u; v.costs = u?.netCost ? { netCost: String(u.netCost) } : {}; { const had = String(u?.carPark || ''), type = names.carPark.find((n) => n.toLowerCase() === had.toLowerCase()); v.property = { carPark: type || '', carParkNos: /^\d+$/.test(had) ? had : '' }; } drawCosts(); drawSums(); drawProps();
     side.replaceChildren(el('h2', {}, u ? `${u.project}, ${u.unitNo}` : 'Selected unit'), ...(u ? [el('p', { class: 'muted' }, [u.subProject, u.configuration].filter(Boolean).join(', ')), sums] : [el('p', { class: 'muted' }, 'Choose a project, sub-project and unit.')]));
   };
   const put = (id, node) => { const old = pickers.querySelector(`#${id}`)?.closest('.field'); if (old) old.replaceWith(node); else pickers.append(node); };
@@ -148,17 +148,17 @@ async function newLink() {
   drawMeta(); pickUnit(null);
   const create = async () => {
     err.textContent = ''; if (!v.unitId) { err.textContent = 'Choose an available unit first'; return; }
-    const pe = readProperty(v.property, unit).errors, ce = readCosts(v.costs).errors, me = Object.fromEntries(MASTERS.filter(([k]) => !v.meta[k]).map(([k, label]) => [k, `Choose the ${label.toLowerCase()}`])), wrong = leadIdError(cleanLeadId(v.meta.leadId)); if (wrong) me.leadId = wrong; Object.assign(me, sourceErrors(v.meta, names));
+    const pe = readProperty(v.property, unit, names.carPark).errors, ce = readCosts(v.costs).errors, me = Object.fromEntries(MASTERS.filter(([k]) => !v.meta[k]).map(([k, label]) => [k, `Choose the ${label.toLowerCase()}`])), wrong = leadIdError(cleanLeadId(v.meta.leadId)); if (wrong) me.leadId = wrong; Object.assign(me, sourceErrors(v.meta, names));
     drawProps(pe); drawCosts(ce); drawMeta(me);
     const first = [...Object.keys(pe).map((k) => 'p-' + k), ...Object.keys(ce).map((k) => 'c-' + k), ...[...META.map(([k]) => k), 'subSource', 'existingCustomer'].filter((k) => me[k]).map((k) => 'm-' + k)];
     if (first.length) { err.textContent = `${count(first.length, 'detail is', 'details are')} still missing or not right`; document.getElementById(first[0]).focus(); return; }
     try { linkReady(await api('POST', '/links', v)); } catch (e) { err.textContent = e.message; drawMeta(e.fields); drawProps(e.fields); drawCosts(e.fields); if (e.error === 'unit_unavailable') await units(pickers.querySelector('#u-sub').value); }
   };
   show(title('New booking link'),
-    noNames.length > 0 && note('warn', `No names saved yet for: ${noNames.join(', ')}`, isLead() ? el('p', {}, 'A link needs one name from each list. ', el('a', { href: '#/masters' }, 'Add them in Masters')) : 'A link needs one name from each list. Ask your manager to add them in Masters.'),
+    noNames.length > 0 && note('warn', `Nothing saved yet in Masters for: ${noNames.join(', ')}`, isLead() ? el('p', {}, 'A link needs one from each list. ', el('a', { href: '#/masters' }, 'Add them in Masters')) : 'A link needs one from each list. Ask your manager to add them in Masters.'),
     el('div', { class: 'cols' }, el('div', { class: 'stack lg' },
       el('section', { class: 'stack' }, el('h2', {}, '1. Unit'), pickers, pickMsg),
-      el('section', { class: 'stack' }, el('h2', {}, '2. Property details'), el('p', { class: 'muted small' }, 'Taken from the stock report. Fill in the car park before you create the link.'), propBoxes),
+      el('section', { class: 'stack' }, el('h2', {}, '2. Property details'), el('p', { class: 'muted small' }, 'Taken from the stock report. Choose the car park type and fill in the car park nos. before you create the link.'), propBoxes),
       el('section', { class: 'stack' }, el('h2', {}, '3. Cost'), el('p', { class: 'muted small' }, 'Flat cost is filled in from the stock report. The total adds flat cost, GST, corpus and maintenance. The customer cannot change any of these.'), costBoxes),
       el('section', { class: 'stack' }, el('h2', {}, '4. Booking details'), metaBox)),
     el('div', { class: 'stack' }, side, field({ label: 'Link stays open for' }, control({ type: 'select', options: [...new Set([24, 48, 72, 168, 336, info.settings.linkHours])].sort((a, b) => a - b).map((h) => [String(h), h % 24 ? `${h} hours` : `${h / 24} day${h > 24 ? 's' : ''}`]) }, String(v.hours), (x) => { v.hours = Number(x) || info.settings.linkHours; })), err, el('button', { class: 'btn primary', onclick: busy('Creating…', create) }, 'Create link'), el('p', { class: 'small muted' }, 'The unit is held for this customer until the link expires or you close it.'))));
@@ -224,7 +224,7 @@ async function masters() {
     };
     if (sub) drawSub = draw; draw(); return box;
   };
-  show(title('Masters'), el('p', { class: 'muted' }, 'The names your sales team can choose when they create a booking link. Telecaller, sales executive, sales head and source each need at least one name.'), el('div', { class: 'pair' }, [...MASTERS, ['subSource', 'Sub source']].map(section)));
+  show(title('Masters'), el('p', { class: 'muted' }, 'The lists your sales team can choose from when they create a booking link. Telecaller, sales executive, sales head, source and car park type each need at least one entry.'), el('div', { class: 'pair' }, [...MASTERS, ['subSource', 'Sub source'], ...LISTS.slice(MASTERS.length)].map(section)));
 }
 
 async function users() {

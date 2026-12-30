@@ -1,6 +1,6 @@
 import { CONFIG } from './config.js';
 import { $app, busy, confirmBox, control, dt, el, facts, field, fileName, note, saveBlob, tag, toast } from './ui.js';
-import { FIELDS, checkValue, clean, costLines, dmy, fieldsOf, fullAddress, normalise, otherOf, rupees, validate } from '../shared/form.js';
+import { FIELDS, checkValue, clean, costLines, dmy, fieldsOf, fullAddress, normalise, otherOf, parking, rupees, validate } from '../shared/form.js';
 import { TERMS } from '../shared/terms.js';
 
 const token = location.hash.slice(1);
@@ -68,7 +68,7 @@ const PAGES = [
     const need = ['Your PAN' + (S.settings.required.includes('applicant.aadhaar') ? ' and Aadhaar numbers' : ' number'), ...docs.map((d) => `A photo or PDF of your ${d}`), 'Payment details, if you have already paid'];
     return [el('p', {}, `${S.staff.name} has set aside this unit for you. Check the details, then fill in the form. Your Booking ID is `, el('strong', {}, m.leadId), '.'),
       el('div', { class: 'unitbar' }, el('strong', {}, `${u.project}, ${u.unitNo}`), el('span', {}, [u.subProject, u.configuration].filter(Boolean).join(' · '))),
-      facts([['Unit/Flat', u.unitNo], ['Unit type', u.configuration], ['Built-up area', u.builtupArea && `${u.builtupArea} sq.ft`], ['UDS', u.uds && `${u.uds} sq.ft`], ['Floor', u.floor], ['Facing', u.facing], ['Car park', u.carPark]]),
+      facts([['Unit/Flat', u.unitNo], ['Unit type', u.configuration], ['Built-up area', u.builtupArea && `${u.builtupArea} sq.ft`], ['UDS', u.uds && `${u.uds} sq.ft`], ['Floor', u.floor], ['Facing', u.facing], ['Car park', parking(u)]]),
       u.costs ? el('section', { class: 'stack' }, el('h2', {}, 'Cost'), costRows(u.costs), el('p', { class: 'small muted' }, u.costs.gst === undefined ? 'Excluding GST and registration charges. Registration as per Govt norms.' : 'Registration charges are extra, as per Govt norms.')) : note('', 'Cost details will be shared by your MP Developers contact.'),
       el('p', { class: 'small muted' }, 'If the unit or price is not what you agreed, do not continue. Contact ', S.staff.name, S.staff.mobile && ` on ${S.staff.mobile}`, '.'),
       note('', 'Keep these ready', el('ul', {}, need.map((n) => el('li', {}, n)))),

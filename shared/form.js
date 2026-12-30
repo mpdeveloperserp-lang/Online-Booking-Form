@@ -154,16 +154,18 @@ export function validate(data, settings, files = [], ctx = {}) {
 export const cleanLeadId = (v) => String(v ?? '').trim().replace(/\s+/g, '').toUpperCase();
 export const leadIdError = (v) => (!v ? 'Enter the Booking ID (your Lead ID)' : /^[A-Z0-9][A-Z0-9_-]{0,29}$/.test(v) ? '' : 'Use letters, numbers, - and _ only, up to 30 characters');
 
-// Property details come from the stock report and cannot be changed on a link. Sales type the car park, and any
-// other detail only when the report has nothing for that unit.
-export const PROPERTY_FIELDS = [['configuration', 'Unit type'], ['builtupArea', 'Built-up area (sq.ft)', 'number'], ['uds', 'UDS (sq.ft)', 'number'], ['floor', 'Floor'], ['facing', 'Facing'], ['carPark', 'Car park']];
-export const fromStock = (unit, k) => k !== 'carPark' && Boolean(unit?.[k]); // 0 and empty mean "not in the report"
-export function readProperty(input, unit) {
+// Property details come from the stock report and cannot be changed on a link. Sales choose the car park
+// type from Masters and type how many. Any other detail is typed only when the report has nothing for that unit.
+export const PROPERTY_FIELDS = [['configuration', 'Unit type'], ['builtupArea', 'Built-up area (sq.ft)', 'number'], ['uds', 'UDS (sq.ft)', 'number'], ['floor', 'Floor'], ['facing', 'Facing'], ['carPark', 'Car park type'], ['carParkNos', 'Car park nos.']];
+export const PARKING = ['carPark', 'carParkNos']; // always asked on the link
+export const fromStock = (unit, k) => !PARKING.includes(k) && Boolean(unit?.[k]); // 0 and empty mean "not in the report"
+export function readProperty(input, unit, types = []) { // types: the car park types saved in Masters
   const v = {}, errors = {}, src = input && typeof input === 'object' ? input : {};
   for (const [k, , type] of PROPERTY_FIELDS) {
     if (fromStock(unit, k)) { v[k] = unit[k]; continue; }
     const t = clean('text', src[k]);
-    if (!t) { v[k] = type ? null : ''; if (k === 'carPark') errors[k] = 'Enter the car park, or NA if there is none'; }
+    if (!t) { v[k] = type ? null : ''; if (k === 'carPark') errors[k] = 'Choose the car park type'; if (k === 'carParkNos') errors[k] = 'Enter the car park nos., or 0 if there is none'; }
+    else if (k === 'carPark' && !types.includes(t)) errors[k] = 'This type is not in the list any more. Choose again.';
     else if (type) { const n = Number(t.replace(/[,\s]/g, '')); if (!Number.isFinite(n) || n < 0 || n > 1e7) errors[k] = 'Enter a number, like 940'; else v[k] = n || null; }
     else { const e = checkValue({ max: 60 }, t); if (e) errors[k] = e; else v[k] = t; }
   }
@@ -171,6 +173,9 @@ export function readProperty(input, unit) {
 }
 // Name lists kept by managers on the Masters page. Sales choose one name from each before creating a link.
 export const MASTERS = [['telecaller', 'Telecaller'], ['salesExecutive', 'Sales executive'], ['salesHead', 'Sales head'], ['source', 'Source']];
+export const LISTS = [...MASTERS, ['carPark', 'Car park type']]; // every simple list on the Masters page
+// "Covered - 1". Links made before the nos. field have only the text that was typed.
+export const parking = (stock) => [stock.carPark, stock.carParkNos === '0' ? '' : stock.carParkNos].filter(Boolean).join(' - ');
 // Each source has its own sub sources, also kept in Masters. A source whose name starts with "Existing Customer" asks for that customer's name instead.
 export const isExisting = (source) => /^existing\s*customer/i.test(source || '');
 export function sourceErrors(meta, names) {
