@@ -32,7 +32,7 @@ export function field(f, control, { required, error, id } = {}) {
 }
 export function control(f, value, onInput) {
   const on = (e) => onInput(e.target.value);
-  if (f.type === 'select') { const s = el('select', { onchange: on }, el('option', { value: '' }, f.blank || 'Choose'), f.options.map((o) => (Array.isArray(o) ? el('option', { value: o[0] }, o[1]) : el('option', { value: o }, o)))); s.value = value ?? ''; return s; }
+  if (f.type === 'select') { const s = el('select', { onchange: on }, el('option', { value: '' }, f.blank || 'Choose'), f.options.map((o) => (Array.isArray(o) ? el('option', { value: o[0], disabled: o[2] }, o[1]) : el('option', { value: o }, o)))); s.value = value ?? ''; return s; }
   if (f.type === 'textarea') return el('textarea', { maxLength: f.max || 500, oninput: on, value: value ?? '' });
   const map = { tel: ['tel', 'tel'], email: ['email', 'email'], dob: ['date'], pastdate: ['date'], date: ['date'], aadhaar: ['text', 'numeric'], pincode: ['text'], money: ['text', 'decimal'], number: ['text', 'decimal'], password: ['password'] }[f.type] || ['text'];
   return el('input', { type: map[0], inputmode: map[1], class: f.type === 'pan' ? 'upper' : '', maxLength: map[0] === 'date' ? undefined : (f.max || 200) + 4, autocomplete: f.auto || (f.type === 'password' ? 'current-password' : 'off'), autocapitalize: f.type === 'pan' ? 'characters' : undefined, spellcheck: false, max: ['dob', 'pastdate'].includes(f.type) ? new Date().toLocaleDateString('en-CA') : undefined, value: value ?? '', oninput: on });

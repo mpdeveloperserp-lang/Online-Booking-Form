@@ -28,7 +28,12 @@ export const FIELDS = [
   { key: 'payment.date', label: 'Date of payment', type: 'pastdate' },
   { key: 'payment.reference', label: 'Reference number', max: 60, hint: 'UTR, cheque number or transaction ID' },
   { key: 'payment.amount', label: 'Amount paid (₹)', type: 'money', max: 15 },
-  { key: 'remarks', label: 'Remarks or customisation request', type: 'textarea', max: 1000 },
+  { key: 'other.campaign', label: 'Campaign', max: 150, hint: 'The advertisement or offer that brought you to us' },
+  { key: 'other.referral', label: 'Referral customer', max: 150, hint: 'The MP Developers customer who referred you' },
+  { key: 'other.customRequest', label: 'Customisation request', type: 'textarea', max: 1000, hint: 'Any change you have asked for in your unit' },
+  { key: 'other.salesCommits', label: 'Sales commits', type: 'textarea', max: 500, hint: 'Anything our sales team has promised you' },
+  { key: 'other.crmCommits', label: 'CRM commits', type: 'textarea', max: 500, hint: 'Anything our customer care (CRM) team has promised you' },
+  { key: 'remarks', label: 'Remarks', type: 'textarea', max: 1000 },
 ];
 export const fieldsOf = (group) => FIELDS.filter((f) => f.key.startsWith(group + '.')).map((f) => ({ ...f, name: f.key.slice(group.length + 1) }));
 
@@ -108,7 +113,7 @@ export function normalise(input) {
   });
   const same = src.sameAddress === true;
   const communication = pick('communication', src.communication);
-  return { applicants, communication, sameAddress: same, permanent: same ? { ...communication } : pick('permanent', src.permanent), payment: pick('payment', src.payment), remarks: clean('textarea', src.remarks) };
+  return { applicants, communication, sameAddress: same, permanent: same ? { ...communication } : pick('permanent', src.permanent), payment: pick('payment', src.payment), other: pick('other', src.other), remarks: clean('textarea', src.remarks) };
 }
 
 // `files`: [{ kind, applicantKey, category }]. Returns { 'applicants.0.pan': 'message', ... }
@@ -132,6 +137,7 @@ export function validate(data, settings, files = [], ctx = {}) {
   if (!data.sameAddress) run('permanent', data.permanent, 'permanent');
   const paying = Object.values(data.payment).some(Boolean);
   run('payment', data.payment, 'payment', paying ? { mode: true, date: true, amount: true } : {});
+  run('other', data.other || {}, 'other');
   const rm = data.remarks ? checkValue(FIELDS.at(-1), data.remarks) : req.has('remarks') ? 'Enter remarks' : '';
   if (rm) errors.remarks = rm;
   const applies = (rule, i) => rule === 'all' || (rule === 'first' && i === 0);
@@ -148,36 +154,53 @@ export function validate(data, settings, files = [], ctx = {}) {
 export const cleanLeadId = (v) => String(v ?? '').trim().replace(/\s+/g, '').toUpperCase();
 export const leadIdError = (v) => (!v ? 'Enter the Booking ID (your Lead ID)' : /^[A-Z0-9][A-Z0-9_-]{0,29}$/.test(v) ? '' : 'Use letters, numbers, - and _ only, up to 30 characters');
 
-// Property details: filled from stock, completed by the sales team when they create a link.
-export const PROPERTY_FIELDS = [['configuration', 'Configuration'], ['builtupArea', 'Built-up area (sq.ft)', 'number'], ['uds', 'UDS (sq.ft)', 'number'], ['floor', 'Floor'], ['facing', 'Facing'], ['carPark', 'Car park']];
-export function readProperty(input) {
+// Property details come from the stock report and cannot be changed on a link. Sales type the car park, and any
+// other detail only when the report has nothing for that unit.
+export const PROPERTY_FIELDS = [['configuration', 'Unit type'], ['builtupArea', 'Built-up area (sq.ft)', 'number'], ['uds', 'UDS (sq.ft)', 'number'], ['floor', 'Floor'], ['facing', 'Facing'], ['carPark', 'Car park']];
+export const fromStock = (unit, k) => k !== 'carPark' && Boolean(unit?.[k]); // 0 and empty mean "not in the report"
+export function readProperty(input, unit) {
   const v = {}, errors = {}, src = input && typeof input === 'object' ? input : {};
-  for (const [k, label, type] of PROPERTY_FIELDS) {
+  for (const [k, , type] of PROPERTY_FIELDS) {
+    if (fromStock(unit, k)) { v[k] = unit[k]; continue; }
     const t = clean('text', src[k]);
-    if (!t) errors[k] = `Enter the ${k === 'uds' ? 'UDS' : label.replace(' (sq.ft)', '').toLowerCase()}, or ${type ? '0' : 'NA'} if it does not apply`;
-    else if (type) { const n = Number(t.replace(/[,\s]/g, '')); if (!Number.isFinite(n) || n < 0 || n > 1e7) errors[k] = 'Enter a number, like 940'; else v[k] = n; }
+    if (!t) { v[k] = type ? null : ''; if (k === 'carPark') errors[k] = 'Enter the car park, or NA if there is none'; }
+    else if (type) { const n = Number(t.replace(/[,\s]/g, '')); if (!Number.isFinite(n) || n < 0 || n > 1e7) errors[k] = 'Enter a number, like 940'; else v[k] = n || null; }
     else { const e = checkValue({ max: 60 }, t); if (e) errors[k] = e; else v[k] = t; }
   }
   return { value: v, errors };
 }
-// Booking details the sales team must give before a link can be created.
-export const SALES_FIELDS = { telecaller: 'telecaller', salesExecutive: 'sales executive', salesHead: 'sales head', source: 'source', campaign: 'campaign' };
+// Name lists kept by managers on the Masters page. Sales choose one name from each before creating a link.
+export const MASTERS = [['telecaller', 'Telecaller'], ['salesExecutive', 'Sales executive'], ['salesHead', 'Sales head'], ['source', 'Source']];
 
-// One figure per unit: its total cost, typed or confirmed by the sales team when they create a link.
-export const COST_FIELDS = [['netCost', 'Total cost of the unit (₹)']];
+// The cost of a unit: typed or confirmed by the sales team when they create a link. GST is worked out on the flat cost.
+export const COST_FIELDS = [['netCost', 'Flat cost (₹)', true], ['gstPercent', 'GST (%)', true], ['corpus', 'Corpus (₹)'], ['maintenance', 'Maintenance (₹)']];
 export function readCosts(input) {
-  const t = String((input && typeof input === 'object' ? input.netCost : '') ?? '').replace(/[₹,\s]/g, '');
-  const bad = !t || Number(t) === 0 ? 'Enter the total cost of the unit' : /^\d{1,11}(\.\d{1,2})?$/.test(t) ? '' : 'Enter a number, like 5271520';
-  return bad ? { value: {}, errors: { netCost: bad } } : { value: { netCost: Number(t) }, errors: {} };
+  const src = input && typeof input === 'object' ? input : {}, value = {}, errors = {};
+  for (const [k] of COST_FIELDS) {
+    const t = String(src[k] ?? '').replace(/[₹%,\s]/g, ''), n = Number(t);
+    if (k === 'netCost' && (!t || n === 0)) errors[k] = 'Enter the flat cost';
+    else if (k === 'gstPercent' && !t) errors[k] = 'Enter the GST percentage, or 0 if there is none';
+    else if (t && !/^\d{1,11}(\.\d{1,2})?$/.test(t)) errors[k] = k === 'gstPercent' ? 'Enter a percentage, like 5' : 'Enter a number, like 50000';
+    else if (k === 'gstPercent' && n > 40) errors[k] = 'Enter the percentage, like 5, not the amount';
+    else value[k] = n; // an empty corpus or maintenance is 0
+  }
+  return { value, errors };
 }
 
 export const maskPan = (s) => (s ? s.slice(0, 2) + 'XXXXXX' + s.slice(-2) : '');
 export const maskAadhaar = (s) => (s ? 'XXXX XXXX ' + s.slice(-4) : '');
-export const rupees = (n) => (n === null || n === undefined || n === '' ? '' : '₹' + Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2 }));
+export const rupees = (n) => (n === null || n === undefined || n === '' ? '' : '₹' + Number(n).toLocaleString('en-IN', { minimumFractionDigits: Number.isInteger(Number(n)) ? 0 : 2, maximumFractionDigits: 2 }));
 export const dmy = (s) => (s ? s.slice(0, 10).split('-').reverse().join('/') : '');
 export const fullAddress = (a) => [a.line, a.city, a.state, a.pincode, a.country].filter(Boolean).join(', ');
+const paise = (n) => Math.round(n * 100) / 100;
 export function costs(u) {
   if (u.netCost === null || u.netCost === undefined) return null;
-  const total = Number(u.netCost);
-  return { net: total, total, salesPrice: total };
+  const net = Number(u.netCost);
+  if (u.gstPercent === undefined) return { net, total: net, salesPrice: net }; // a stock price on its own
+  const gst = paise(net * u.gstPercent / 100), withGst = paise(net + gst);
+  return { net, gstPercent: u.gstPercent, gst, withGst, corpus: u.corpus, maintenance: u.maintenance, total: paise(withGst + u.corpus + u.maintenance), salesPrice: net };
 }
+// Rows to show, the total last. Maintenance is left out when it is 0. Links made before the split have only a total.
+export const costLines = (c) => (!c ? [] : c.gst === undefined ? [['Total cost of the unit', c.total]] : [['Flat cost', c.net], [`GST (${c.gstPercent}%)`, c.gst], ['Corpus', c.corpus], ...(c.maintenance ? [['Maintenance', c.maintenance]] : []), ['Total cost', c.total]]);
+// Campaign, referral, customisation request and commits: from the customer's form, or from the link if it was made before they moved.
+export const otherOf = (meta, data, k) => meta?.[k] || data?.other?.[k] || '';

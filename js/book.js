@@ -1,6 +1,6 @@
 import { CONFIG } from './config.js';
 import { $app, busy, confirmBox, control, dt, el, facts, field, fileName, note, saveBlob, tag, toast } from './ui.js';
-import { FIELDS, checkValue, clean, dmy, fieldsOf, fullAddress, normalise, rupees, validate } from '../shared/form.js';
+import { FIELDS, checkValue, clean, costLines, dmy, fieldsOf, fullAddress, normalise, otherOf, rupees, validate } from '../shared/form.js';
 import { TERMS } from '../shared/terms.js';
 
 const token = location.hash.slice(1);
@@ -28,7 +28,7 @@ function stopped(e) {
 }
 
 const isReq = (key) => FIELDS.find((f) => f.key === key)?.locked || S.settings.required.includes(key);
-const stepOf = (p) => (p === 'declaration' ? 5 : p.startsWith('files.') ? 4 : p.startsWith('payment') ? 3 : /^(communication|permanent)/.test(p) ? 2 : p === 'remarks' ? 3 : p.startsWith('signature.') ? 6 : 1);
+const stepOf = (p) => (p === 'declaration' ? 5 : p.startsWith('files.') ? 4 : /^(payment|other)/.test(p) ? 3 : /^(communication|permanent)/.test(p) ? 2 : p === 'remarks' ? 3 : p.startsWith('signature.') ? 6 : 1);
 const check = () => { const e = validate(normalise(data), S.settings, [...files, ...[...signs.keys()].map((applicantKey) => ({ kind: 'signature', applicantKey }))], { signing: S.settings.signing }); if (!accepted) e.declaration = 'Tick the box to accept the terms and declaration'; return e; };
 
 const setSave = (t) => { const n = document.getElementById('save'); if (n) n.textContent = t; };
@@ -45,8 +45,8 @@ function save() {
   return saving;
 }
 
-function inputs(group, obj, prefix, extraReq = {}) {
-  const vis = () => fieldsOf(group).filter((f) => !f.when || f.when(obj));
+function inputs(group, obj, prefix, extraReq = {}, skip = {}) { // skip: fields the sales team already filled
+  const vis = () => fieldsOf(group).filter((f) => !skip[f.name] && (!f.when || f.when(obj)));
   return el('div', { class: 'grid' }, vis().map((f) => {
     const path = `${prefix}.${f.name}`, c = control(f, obj[f.name], (v) => {
       obj[f.name] = v; touch();
@@ -61,15 +61,15 @@ function inputs(group, obj, prefix, extraReq = {}) {
 }
 const errAt = (path) => errors[path] && el('p', { class: 'err', id: 'x-' + path.replaceAll('.', '-'), tabIndex: -1 }, errors[path]);
 
-const costRows = (c) => el('dl', { class: 'sum' }, el('div', {}, el('dt', {}, 'Total cost of the unit'), el('dd', {}, rupees(c.total))));
+const costRows = (c) => el('dl', { class: 'sum' }, costLines(c).map(([k, v]) => el('div', {}, el('dt', {}, k), el('dd', {}, rupees(v)))));
 const PAGES = [
   () => {
     const u = S.stock, m = S.meta, docs = S.settings.documents.filter((d) => d.required !== 'none').map((d) => d.label);
     const need = ['Your PAN' + (S.settings.required.includes('applicant.aadhaar') ? ' and Aadhaar numbers' : ' number'), ...docs.map((d) => `A photo or PDF of your ${d}`), 'Payment details, if you have already paid'];
     return [el('p', {}, `${S.staff.name} has set aside this unit for you. Check the details, then fill in the form. Your Booking ID is `, el('strong', {}, m.leadId), '.'),
       el('div', { class: 'unitbar' }, el('strong', {}, `${u.project}, ${u.unitNo}`), el('span', {}, [u.subProject, u.configuration].filter(Boolean).join(' · '))),
-      facts([['Unit/Flat', u.unitNo], ['Configuration', u.configuration], ['Built-up area', u.builtupArea && `${u.builtupArea} sq.ft`], ['UDS', u.uds && `${u.uds} sq.ft`], ['Floor', u.floor], ['Facing', u.facing], ['Car park', u.carPark]]),
-      u.costs ? el('section', { class: 'stack' }, el('h2', {}, 'Cost'), costRows(u.costs), el('p', { class: 'small muted' }, 'Excluding GST and registration charges. Registration as per Govt norms.')) : note('', 'Cost details will be shared by your MP Developers contact.'),
+      facts([['Unit/Flat', u.unitNo], ['Unit type', u.configuration], ['Built-up area', u.builtupArea && `${u.builtupArea} sq.ft`], ['UDS', u.uds && `${u.uds} sq.ft`], ['Floor', u.floor], ['Facing', u.facing], ['Car park', u.carPark]]),
+      u.costs ? el('section', { class: 'stack' }, el('h2', {}, 'Cost'), costRows(u.costs), el('p', { class: 'small muted' }, u.costs.gst === undefined ? 'Excluding GST and registration charges. Registration as per Govt norms.' : 'Registration charges are extra, as per Govt norms.')) : note('', 'Cost details will be shared by your MP Developers contact.'),
       el('p', { class: 'small muted' }, 'If the unit or price is not what you agreed, do not continue. Contact ', S.staff.name, S.staff.mobile && ` on ${S.staff.mobile}`, '.'),
       note('', 'Keep these ready', el('ul', {}, need.map((n) => el('li', {}, n)))),
       el('p', { class: 'small muted' }, `Your answers are saved as you go. Use the same link to continue any time before ${dt(S.expiresAt)}.`)];
@@ -82,7 +82,7 @@ const PAGES = [
   () => [el('fieldset', {}, el('legend', {}, 'Communication address'), inputs('communication', data.communication, 'communication')),
     el('fieldset', {}, el('legend', {}, 'Permanent address'), el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: data.sameAddress, onchange: (e) => { data.sameAddress = e.target.checked; for (const k in errors) if (k.startsWith('permanent')) delete errors[k]; touch(); draw(false); } }), 'Same as the communication address'), !data.sameAddress && inputs('permanent', data.permanent, 'permanent'))],
   () => [el('p', { class: 'muted' }, 'Fill this in if you have already paid the booking amount. Never enter card numbers, PINs or OTPs here.'), inputs('payment', data.payment, 'payment'),
-    S.meta.customRequest && note('', 'Customisation request noted by our sales team', S.meta.customRequest), field({ label: 'Remarks or customisation request', type: 'textarea', hint: 'Anything else you want us to note' }, control({ type: 'textarea', max: 1000 }, data.remarks, (v) => { data.remarks = v; touch(); }), { required: isReq('remarks'), error: errors.remarks, id: 'x-remarks' })],
+    el('fieldset', {}, el('legend', {}, 'Other details'), el('div', { class: 'stack' }, el('p', { class: 'muted' }, 'Fill in only what applies to you. These are printed on your booking form.'), S.meta.customRequest && note('', 'Customisation request noted by our sales team', S.meta.customRequest), inputs('other', data.other, 'other', {}, S.meta))), field({ label: 'Remarks', type: 'textarea', hint: 'Anything else you want us to note' }, control({ type: 'textarea', max: 1000 }, data.remarks, (v) => { data.remarks = v; touch(); }), { required: isReq('remarks'), error: errors.remarks, id: 'x-remarks' })],
   docsPage,
   () => [el('p', { class: 'muted' }, 'Please read these terms in full. They will be printed in your booking form.'), termsView(),
     el('div', { class: 'note warn' }, el('label', { class: 'check' }, el('input', { type: 'checkbox', id: 'x-declaration', checked: accepted, 'aria-describedby': errors.declaration ? 'dec-e' : undefined, onchange: (e) => { accepted = e.target.checked; unsign(); delete errors.declaration; document.getElementById('dec-e')?.remove(); } }), el('span', {}, TERMS.acceptance, ' ', el('span', { class: 'req' }, '(required)'))), errors.declaration && el('p', { class: 'err', id: 'dec-e' }, errors.declaration))],
@@ -161,14 +161,15 @@ function camera() {
 }
 
 function reviewPage() {
-  const n = normalise(data), u = S.stock, m = S.meta, edit = (i) => el('button', { type: 'button', class: 'linkbtn', 'aria-label': `Change ${STEPS[i].toLowerCase()}`, onclick: () => go(i) }, 'Change');
+  const n = normalise(data), u = S.stock, m = S.meta, extra = [...fieldsOf('other').map((f) => [f.label, otherOf(m, n, f.name)]), ['Remarks', n.remarks]], edit = (i) => el('button', { type: 'button', class: 'linkbtn', 'aria-label': `Change ${STEPS[i].toLowerCase()}`, onclick: () => go(i) }, 'Change');
   const sec = (title, i, ...k) => el('section', { class: 'panel stack' }, el('div', { class: 'rowx between' }, el('h2', {}, title), i > 0 && edit(i)), k);
   const names = (f) => (f.kind === 'photo' ? 'Photo' : S.settings.documents.find((d) => d.key === f.category)?.label) + (f.applicantKey && n.applicants.length > 1 ? ` (${n.applicants.find((a) => a.key === f.applicantKey)?.name || ''})` : '');
   return [el('p', {}, 'Check everything before you submit. You cannot change it afterwards.'),
-    sec('Unit and cost', 0, facts([['Project', u.project], ['Sub-project', u.subProject], ['Unit/Flat', u.unitNo], ['Configuration', u.configuration], ['Total cost', u.costs && rupees(u.costs.total)], ['Booking ID', m.leadId], ['Source', m.source], ['Campaign', m.campaign], ['Referral customer', m.referral], ['Telecaller', m.telecaller], ['Sales executive', m.salesExecutive], ['Sales head', m.salesHead], ['Customisation request', m.customRequest], ['Sales commits', m.salesCommits], ['CRM commits', m.crmCommits]])),
+    sec('Unit and cost', 0, facts([['Project', u.project], ['Sub-project', u.subProject], ['Unit/Flat', u.unitNo], ['Unit type', u.configuration], ...costLines(u.costs).map(([k, v]) => [k, rupees(v)]), ['Booking ID', m.leadId], ['Source', m.source], ['Telecaller', m.telecaller], ['Sales executive', m.salesExecutive], ['Sales head', m.salesHead]])),
     n.applicants.map((a, i) => sec(ORD[i], 1, facts(fieldsOf('applicant').map((f) => [f.label, f.type === 'dob' ? dmy(a[f.name]) : a[f.name]])))),
     sec('Addresses', 2, facts([['Communication', fullAddress(n.communication)], ['Permanent', fullAddress(n.permanent) || 'Not given']])),
-    sec('Payment and remarks', 3, Object.values(n.payment).some(Boolean) || n.remarks ? facts([['Mode', n.payment.mode], ['Date', dmy(n.payment.date)], ['Reference', n.payment.reference], ['Amount', n.payment.amount && rupees(n.payment.amount)], ['Remarks', n.remarks]]) : el('p', { class: 'muted' }, 'No payment details given')),
+    sec('Payment', 3, Object.values(n.payment).some(Boolean) ? facts([['Mode', n.payment.mode], ['Date', dmy(n.payment.date)], ['Reference', n.payment.reference], ['Amount', n.payment.amount && rupees(n.payment.amount)]]) : el('p', { class: 'muted' }, 'No payment details given')),
+    sec('Other details', 3, extra.some(([, v]) => v) ? facts(extra) : el('p', { class: 'muted' }, 'Nothing added')),
     sec('Documents', 4, files.length ? el('ul', { class: 'filelist' }, files.map((f) => el('li', {}, el('strong', {}, names(f)), el('span', {}, f.name)))) : el('p', { class: 'muted' }, 'No files uploaded')),
     sec('Terms and declaration', 5, el('p', {}, accepted ? 'Accepted' : 'Not accepted yet')), signSection(n)];
 }
@@ -267,6 +268,7 @@ async function boot() {
     if (r.state === 'submitted') return done(r);
     S = r; files = r.files; const m = r.meta;
     data = r.draft?.data || { applicants: [{ key: newKey(), name: m.customerName, mobile: m.customerMobile, email: m.customerEmail }], communication: { country: 'India', state: 'Tamil Nadu' }, permanent: { country: 'India', state: 'Tamil Nadu' }, sameAddress: true, payment: {}, remarks: '' };
+    data.other ||= {};
     // PAN is never saved, so a returning customer restarts at the applicants step.
     step = r.draft ? Math.min(r.draft.step, 1) : 0;
     onbeforeunload = (e) => { if (dirty) e.preventDefault(); };
